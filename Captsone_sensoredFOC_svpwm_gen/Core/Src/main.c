@@ -21,7 +21,12 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "FOC_utils.h"
+#include "bldc_midi.h"
+#include "flash.h"
+#include "controller_app.h"
+#include <stdio.h>
+#include <math.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -36,7 +41,11 @@
 
 /* Private macro -------------------------------------------------------------*/
 /* USER CODE BEGIN PM */
-
+// #define BLDC_PWM_FREQ AUDIO_SAMPLE_RATE
+#define R_SHUNT	0.01f
+#define V_OFFSET_A	1.645f
+#define V_OFFSET_B	1.657f
+#define POLE_PAIR	(4)
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
@@ -46,7 +55,17 @@ DMA_HandleTypeDef hdma_adc1;
 TIM_HandleTypeDef htim1;
 
 /* USER CODE BEGIN PV */
+motor_config_t m_config;
+foc_t hfoc;
 
+float sp_input = 0.0f;
+_Bool com_init_flag = 0;
+_Bool calibration_flag = 0;
+
+uint8_t *usb_recv;
+_Bool usb_recv_flag = 0;
+
+static int start_cal = 0;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -61,6 +80,263 @@ static void MX_TIM1_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+static void control_init(void) {
+  foc_set_torque_control_bandwidth(&hfoc, m_config.I_ctrl_bandwidth);
+
+  // Id PI parameter
+  pid_reset(&hfoc.id_ctrl);
+  pid_set_ts(&hfoc.id_ctrl, FOC_TS);
+  pid_set_kp(&hfoc.id_ctrl, m_config.id_kp);
+  pid_set_ki(&hfoc.id_ctrl, m_config.id_ki);
+  pid_set_out_constraint(&hfoc.id_ctrl, m_config.id_out_max, -m_config.id_out_max);
+  pid_set_deadband(&hfoc.id_ctrl, m_config.id_e_deadband);
+  // Id PI parameter
+  pid_reset(&hfoc.iq_ctrl);
+  pid_set_ts(&hfoc.iq_ctrl, FOC_TS);
+  pid_set_kp(&hfoc.iq_ctrl, m_config.iq_kp);
+  pid_set_ki(&hfoc.iq_ctrl, m_config.iq_ki);
+  pid_set_out_constraint(&hfoc.iq_ctrl, m_config.iq_out_max, -m_config.iq_out_max);
+  pid_set_deadband(&hfoc.iq_ctrl, m_config.iq_e_deadband);
+  // Speed PID parameter
+  pid_reset(&hfoc.speed_ctrl);
+  pid_set_ts(&hfoc.speed_ctrl, SPEED_TS);
+  pid_set_kp(&hfoc.speed_ctrl, m_config.speed_kp);
+  pid_set_ki(&hfoc.speed_ctrl, m_config.speed_ki);
+  pid_set_kd(&hfoc.speed_ctrl, 0.0001f);
+  pid_set_d_filter_fc(&hfoc.speed_ctrl, 100.0f);
+  pid_set_max_d(&hfoc.speed_ctrl, 10.0f);
+  pid_set_out_constraint(&hfoc.speed_ctrl, m_config.speed_out_max, -m_config.speed_out_max);
+  pid_set_deadband(&hfoc.speed_ctrl, m_config.speed_e_deadband);
+  // Position PID parameter
+  pid_reset(&hfoc.pos_ctrl);
+  pid_set_ts(&hfoc.pos_ctrl, POSITION_TS);
+  pid_set_kp(&hfoc.pos_ctrl, m_config.pos_kp);
+  pid_set_ki(&hfoc.pos_ctrl, m_config.pos_ki);
+  pid_set_kd(&hfoc.pos_ctrl, m_config.pos_kd);
+  pid_set_d_filter_fc(&hfoc.pos_ctrl, 20.0f);
+  pid_set_max_d(&hfoc.pos_ctrl, 100.0f);
+  pid_set_out_constraint(&hfoc.pos_ctrl, m_config.pos_out_max, -m_config.pos_out_max);
+  pid_set_deadband(&hfoc.pos_ctrl, m_config.pos_e_deadband);
+  // field weakening
+  pid_reset(&hfoc.fw_ctrl);
+  pid_set_ts(&hfoc.fw_ctrl, FOC_TS);
+  pid_set_kp(&hfoc.fw_ctrl, 1.0f);
+  pid_set_ki(&hfoc.fw_ctrl, 5.0f);
+  pid_set_out_constraint(&hfoc.fw_ctrl, 0.0f, -3.0f);
+  pid_set_deadband(&hfoc.fw_ctrl, 0.0f);
+
+  foc_motor_init(&hfoc, POLE_PAIR, 360.0f);
+
+  foc_sensor_init(&hfoc, m_config.encd_offset, REVERSE_DIR);
+  foc_gear_reducer_init(&hfoc, 1.0f);
+  foc_set_limit_current(&hfoc, 20.0);
+
+  hfoc.Rs = m_config.Rs;
+  hfoc.Ld = m_config.Ld;
+  hfoc.Lq = m_config.Lq;
+  hfoc.flux_linkage = 0.003789403407f;
+
+  foc_set_mode(&hfoc, FOC_MODE_HYBRID);
+
+  // HFI parameter
+  foc_sensorless_init(&hfoc, BLDC_PWM_FREQ);
+}
+
+/******************************************************************************/
+
+float get_power_voltage(void) {
+	static float pv_filtered = 0.0f;
+  const float filter_alpha = 0.2f;
+
+	// convert to volt
+	float pv = (float)ADC3->JDR1 * ADC_2_POWER_VOLT;
+
+  // Low-pass filter for noise reduction
+	pv_filtered = (1.0f - filter_alpha) * pv_filtered + filter_alpha * pv;
+
+	return pv_filtered;
+}
+
+void get_v_phase(foc_t *hfoc) {
+  const float filter_alpha = 0.98f;
+
+  float va = (float)ADC3->JDR2 * ADC_2_POWER_VOLT * 0.810810811;
+  float vb = (float)ADC3->JDR3 * ADC_2_POWER_VOLT * 0.625;
+  float vc = (float)ADC3->JDR4 * ADC_2_POWER_VOLT * 0.769230769;
+
+  hfoc->va = (1.0f - filter_alpha) * hfoc->va + filter_alpha * va;
+  hfoc->vb = (1.0f - filter_alpha) * hfoc->vb + filter_alpha * vb;
+  hfoc->vc = (1.0f - filter_alpha) * hfoc->vc + filter_alpha * vc;
+}
+
+/******************************************************************************/
+
+// static uint32_t get_dt_us(void) {
+//   uint32_t elapsed_us = TIM10->CNT;
+//   TIM10->CNT = 0;
+//   return elapsed_us;
+// }
+
+/******************************************************************************/
+
+static void start_measure(inject_taregt_t target) {
+  hfoc.meas_inj_target = target;
+  osDelay(100);
+  hfoc.meas_inj_start_flag = 1;
+  // waiting process
+  while(hfoc.meas_inj_start_flag) {
+    osDelay(1);
+  }
+}
+
+static int measure_R(float vdc) {
+  if (hfoc.v_bus  < 10.0f) {
+    return -1;
+  }
+
+  hfoc.meas_inj_amp = vdc;
+
+  memset(Vd_buff, 0, sizeof(Vd_buff));
+  memset(Id_buff, 0, sizeof(Id_buff));
+
+  start_measure(RS);
+  estimate_resistance(&hfoc);
+  m_config.Rs = hfoc.Rs;
+
+  usb_print("Estimate Resistance @(V=%.2f)\r\n"
+            "Rs: %f\r\n\r\n",
+            hfoc.meas_inj_amp, hfoc.Rs);
+
+  return 0;
+}
+
+static int measure_L(float f, float amp) {
+  if (hfoc.v_bus  < 10.0f) {
+    return -1;
+  }
+
+  hfoc.meas_inj_freq = f;
+  hfoc.meas_inj_amp = amp;
+  hfoc.meas_inj_omega = TWO_PI * hfoc.meas_inj_freq;
+
+  memset(Vd_buff, 0, sizeof(Vd_buff));
+  memset(Id_buff, 0, sizeof(Id_buff));
+  memset(Vq_buff, 0, sizeof(Vq_buff));
+  memset(Iq_buff, 0, sizeof(Iq_buff));
+
+  start_measure(LD);
+  start_measure(LQ);
+  estimate_inductance(&hfoc, FOC_TS);
+  m_config.Ld = hfoc.Ld;
+  m_config.Lq = hfoc.Lq;
+
+  for (int i = 0; i < MAX_I_SAMPLE; i++) {
+    float buffer_val[4] = {
+      Vd_buff[i], Vq_buff[i],
+      Id_buff[i], Iq_buff[i]
+    };
+    send_data_float(buffer_val, 4);
+    osDelay(1);
+  }
+
+  usb_print("Estimate Inductance @(f=%.2fHz)\r\n"
+            "Ld: %f\r\n"
+            "Lq: %f\r\n\r\n",
+            hfoc.meas_inj_freq, hfoc.Ld, hfoc.Lq);
+
+  return 0;
+}
+
+/******************************************************************************/
+
+static int torque_control_update(void) {
+  int ret = 0;
+  static uint8_t event_speed_loop_count = 0;
+  static float rpm_temp = 0.0f;
+
+  foc_current_control_update(&hfoc, FOC_TS);
+  // foc_get_mech_degree(&hfoc); // Bypassed for simulation
+  // rpm_temp += hfoc.actual_rpm;
+
+  if (event_speed_loop_count >= SPEED_CONTROL_CYCLE) {
+    hfoc.actual_rpm = (rpm_temp / (float)SPEED_CONTROL_CYCLE);
+    rpm_temp = 0.0f;
+    event_speed_loop_count = 0;
+    foc_set_flag();
+    ret = 1;
+  }
+  event_speed_loop_count++;
+
+  return ret;
+}
+
+static void calibration_seq(void) {
+  if (hfoc.foc_mode == FOC_MODE_SENSORED || hfoc.foc_mode == FOC_MODE_HYBRID) {
+    foc_cal_encoder(&hfoc);
+  }
+
+  measure_R(1.0f);
+  measure_L(1000.0f, 1.2f);
+
+  smo_update_R_L(&hfoc.smo, m_config.Rs, (m_config.Ld + m_config.Lq) * 0.5);
+
+  flash_auto_tuning_torque_control(&m_config);
+  hfoc.id_ctrl.kp = m_config.id_kp;
+  hfoc.id_ctrl.ki = m_config.id_ki;
+  hfoc.iq_ctrl.kp = m_config.iq_kp;
+  hfoc.iq_ctrl.ki = m_config.iq_ki;
+}
+
+static void foc_loop(void) {
+  hfoc.v_bus = get_power_voltage();
+
+  switch(hfoc.control_mode) {
+    case TORQUE_CONTROL_MODE: {
+      // hfoc.id_ref = 0.0f;
+      hfoc.Is_ref = sp_input;
+      torque_control_update();
+      break;
+    }
+    case SPEED_CONTROL_MODE: {
+      if (torque_control_update() == 1) {
+        static float sp_rpm = 0.0f;
+        const float acc_rpm = 5.0f;
+
+        if (sp_input > sp_rpm) {
+          sp_rpm += acc_rpm;
+          if (sp_rpm > sp_input) sp_rpm = sp_input;
+        }
+        else if (sp_input < sp_rpm) {
+          sp_rpm -= acc_rpm;
+          if (sp_rpm < sp_input) sp_rpm = sp_input;
+        }
+        foc_speed_control_update(&hfoc, sp_rpm);
+      }
+      break;
+    }
+    case POSITION_CONTROL_MODE: {
+      if (torque_control_update() == 1) {
+        foc_position_control_update(&hfoc, sp_input);
+      }
+      break;
+    }
+    case AUDIO_MODE: {
+      audio_loop(&hfoc);
+      break;
+    }
+    case CALIBRATION_MODE: {
+      meas_inj_dq_process(&hfoc, FOC_TS);
+      break;
+    }
+    case POWER_UP_MODE:
+      open_loop_voltage_control(&hfoc, 0.0f, 0.0f, 0.0f);
+    break;
+    default:
+    break;
+  }
+}
+
+/******************************************************************************/
 
 /* USER CODE END 0 */
 
@@ -97,6 +373,49 @@ int main(void)
   MX_ADC1_Init();
   MX_TIM1_Init();
   /* USER CODE BEGIN 2 */
+  #if (__FPU_PRESENT == 1) && (__FPU_USED == 1)
+  	  printf("FPU aktif!\n");
+  #else
+  	  printf("FPU tidak aktif!\n");
+  #endif
+
+  flash_read_config(&m_config);
+  init_trig_lut();
+  control_init();
+  CAN_init(&hcan1);
+
+  // current sensor + input
+  HAL_ADCEx_InjectedStart_IT(&hadc1);
+
+  HAL_TIM_Base_Start(&htim10);
+  #if 1
+  	  // anti-shock at startup
+      hfoc.control_mode = POWER_UP_MODE;
+
+      for (int i = 0; i < 5; i++) {
+    	  LED_GPIO_Port->BSRR = LED_Pin;
+    	  HAL_Delay(50);
+    	  LED_GPIO_Port->BSRR = LED_Pin<<16;
+    	  HAL_Delay(50);
+      }
+      HAL_Delay(500);
+      // default mode
+      hfoc.control_mode = TORQUE_CONTROL_MODE;
+	#else
+      foc_disable(&hfoc);
+	#endif
+  // Start regular ADC for speed input
+  HAL_ADC_Start(&hadc1);
+
+  // Start PWM channels manually
+  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
+  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);
+  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_3);
+  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_4); // Trigger for ADC
+  
+  HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_1);
+  HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_2);
+  HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_3);
 
   /* USER CODE END 2 */
 
@@ -107,6 +426,18 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    // Wait for conversion to finish and read value
+    // Since ContinuousConvMode = ENABLE in MX_ADC1_Init, we can just read it.
+    // If it requires a trigger, we might need to call HAL_ADC_Start(&hadc1) here.
+    // For safety, let's trigger it explicitly if it stalled.
+    HAL_ADC_Start(&hadc1);
+    if (HAL_ADC_PollForConversion(&hadc1, 1) == HAL_OK) {
+        uint32_t adc_val = HAL_ADC_GetValue(&hadc1);
+        
+        // Map 0-4095 to -5.0A to 5.0A for torque mode (adjust range as needed)
+        // If in speed mode, map to RPM e.g., 0 to 3000
+        sp_input = (((float)adc_val / 4095.0f) * 10.0f) - 5.0f;
+    }
   }
   /* USER CODE END 3 */
 }
@@ -398,7 +729,18 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
-
+void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc) {
+  if (hadc->Instance == ADC1) {
+    // 1. Artificially simulate the motor spinning (Open-Loop Angle)
+    static float fake_angle = 0.0f;
+    fake_angle += 0.005f; // simulated speed
+    if (fake_angle > TWO_PI) fake_angle -= TWO_PI;
+    hfoc.e_rad = fake_angle;
+    
+    // 2. Run the FOC loop
+    foc_loop();
+  }
+}
 /* USER CODE END 4 */
 
 /**
