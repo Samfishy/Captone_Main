@@ -21,7 +21,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "svpwm.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -46,6 +46,13 @@ DMA_HandleTypeDef hdma_adc1;
 TIM_HandleTypeDef htim1;
 
 /* USER CODE BEGIN PV */
+tSVPWM svpwm = SVPWM_DEFAULTS;
+
+// Open-loop sweep variables
+float f_electrical = 50.0f;       // Desired output wave frequency (Hz)
+float pwm_frequency = 10000.0f;     // PWM carrier frequency (20 kHz)
+float theta = 2.094f;
+float delta_theta;
 
 /* USER CODE END PV */
 
@@ -61,7 +68,35 @@ static void MX_TIM1_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+void SVPWM_OpenLoop_Config(void)
+{
+    // Setup SVPWM structure inputs
+    svpwm.enInType = UsAng;
+    svpwm.fUdc = 48.0f;               // Virtual DC Bus Volts
+    svpwm.fUdcCCRval = 8500.0f;       // Must match TIM1 Period (ARR)
+    svpwm.fUs = 30.0f;                // Desired Voltage Magnitude
 
+    // Calculate angle step per PWM period
+    delta_theta = 2.0f * 3.14159265f * f_electrical / pwm_frequency;
+}
+
+void SVPWM_Process_Update(void)
+{
+    // 1. Increment open-loop electrical angle and wrap at 360° (2*pi)
+    theta += delta_theta;
+    if (theta >= (2.0f * 3.14159265f)) {
+        theta -= (2.0f * 3.14159265f);
+    }
+    svpwm.fAngRad = theta;
+
+    // 2. Run Serhii Yatsenko's SVPWM calculation
+    svpwm.m_calc(&svpwm);
+
+    // 3. Update TIM1 Capture/Compare Shadow Registers directly
+    htim1.Instance->CCR1 = (uint32_t)svpwm.fCCRA;
+    htim1.Instance->CCR2 = (uint32_t)svpwm.fCCRB;
+    htim1.Instance->CCR3 = (uint32_t)svpwm.fCCRC;
+}
 /* USER CODE END 0 */
 
 /**
@@ -97,7 +132,19 @@ int main(void)
   MX_ADC1_Init();
   MX_TIM1_Init();
   /* USER CODE BEGIN 2 */
+  SVPWM_OpenLoop_Config();
+  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
+  HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_1);
 
+      HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);
+      HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_2);
+
+      HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_3);
+      HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_3);
+
+      // 4. Start Timer Interrupt (This triggers your SVPWM_Process_Update every cycle)
+      __HAL_TIM_ENABLE_IT(&htim1, TIM_IT_UPDATE);
+      HAL_TIM_Base_Start_IT(&htim1);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -278,7 +325,7 @@ static void MX_TIM1_Init(void)
   htim1.Instance = TIM1;
   htim1.Init.Prescaler = 0;
   htim1.Init.CounterMode = TIM_COUNTERMODE_CENTERALIGNED1;
-  htim1.Init.Period = 65535;
+  htim1.Init.Period = 8500-1;
   htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim1.Init.RepetitionCounter = 0;
   htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
@@ -328,7 +375,7 @@ static void MX_TIM1_Init(void)
   sBreakDeadTimeConfig.OffStateRunMode = TIM_OSSR_ENABLE;
   sBreakDeadTimeConfig.OffStateIDLEMode = TIM_OSSI_ENABLE;
   sBreakDeadTimeConfig.LockLevel = TIM_LOCKLEVEL_OFF;
-  sBreakDeadTimeConfig.DeadTime = 5;
+  sBreakDeadTimeConfig.DeadTime = 85;
   sBreakDeadTimeConfig.BreakState = TIM_BREAK_DISABLE;
   sBreakDeadTimeConfig.BreakPolarity = TIM_BREAKPOLARITY_HIGH;
   sBreakDeadTimeConfig.BreakFilter = 0;
@@ -384,6 +431,9 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOA_CLK_ENABLE();
   __HAL_RCC_GPIOB_CLK_ENABLE();
 
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_RESET);
+
   /*Configure GPIO pins : LPUART1_TX_Pin LPUART1_RX_Pin */
   GPIO_InitStruct.Pin = LPUART1_TX_Pin|LPUART1_RX_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
@@ -392,13 +442,29 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Alternate = GPIO_AF12_LPUART1;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
+  /*Configure GPIO pin : PA4 */
+  GPIO_InitStruct.Pin = GPIO_PIN_4;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 
   /* USER CODE END MX_GPIO_Init_2 */
 }
 
 /* USER CODE BEGIN 4 */
-
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+    // Check if the interrupt came from TIM1
+    if (htim->Instance == TIM1)
+    {
+        // Execute angle increment and SVPWM calculation, then update CCR shadow registers
+    	HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_4);
+        SVPWM_Process_Update();
+    }
+}
 /* USER CODE END 4 */
 
 /**
