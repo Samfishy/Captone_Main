@@ -59,6 +59,20 @@ SMO_TYPEDEF      smo = SMO_DEFAULT;
 
 float currU = 0.0,currV = 0.0,currW = 0.0;
 uint32_t adcResult[NUM_ADC_CHN];
+
+HALL_Obj hallObj;
+HALL_Handle halHandle;
+USER_Params userParams;
+
+const float thetaBuffer[7] = {
+    0.0f,                 // State 0: Invalid
+    0.0f,                 // State 1: 0°
+    2.0943951f,           // State 2: 120° (2π/3)
+    1.0471975f,           // State 3: 60°  (π/3)
+    4.1887902f,           // State 4: 240° (4π/3)
+    5.2359877f,           // State 5: 300° (5π/3)
+    3.1415926f            // State 6: 180° (π)
+};
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -111,6 +125,8 @@ int main(void)
   MX_TIM1_Init();
   MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
+  Hall_App_Init();
+
   HAL_TIM_PWM_Start(&htim1,TIM_CHANNEL_1);
   HAL_TIMEx_PWMN_Start(&htim1,TIM_CHANNEL_1);
   HAL_TIM_PWM_Start(&htim1,TIM_CHANNEL_2);
@@ -118,12 +134,6 @@ int main(void)
   HAL_TIM_PWM_Start(&htim1,TIM_CHANNEL_3);
   HAL_TIMEx_PWMN_Start(&htim1,TIM_CHANNEL_3);
   HAL_ADC_Start_DMA(&hadc1,adcResult,NUM_ADC_CHN);
-
-  smo.k = SMO_K;
-  smo.Ls = SMO_LS;
-  smo.Rs = SMO_RS;
-  smo.Ts = SMO_TS;
-  smo.a = SMO_A;
 
   idController.kc = ID_KC;
   idController.ki = ID_KI;
@@ -522,18 +532,15 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc)
 		currW = adcResult[CHN_W];
 
 		clarke.ia = currU;
-    clarke.ib = currV;
-    clarke.clarke_fcn_ptr(&clarke);
+		clarke.ib = currV;
+		clarke.clarke_fcn_ptr(&clarke);
 
-    smo.iAlpha = clarke.iAlpha;
-    smo.iBeta  = clarke.iBeta;
-    smo.vAlpha = svm.vAlpha;
-		smo.vBeta = svm.vBeta;
-    smo.smo_fcn_ptr(&smo);
+		HALL_run(halHandle, speedRef_Hz);
+		float theta_hall = HALL_getAngle_rad(halHandle);
 
 		park.iAlpha = clarke.iAlpha;
 		park.iBeta  = clarke.iBeta;
-		park.theta = smo.theta;
+		park.theta  = theta_hall;
 		park.park_fcn_ptr(&park);
 
 		idController.input = park.iD;
@@ -544,7 +551,7 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc)
 
 		invPark.vD += idController.controllerOut;
 		invPark.vQ += iqController.controllerOut;
-		invPark.theta = smo.theta;
+		invPark.theta = theta_hall;
 		invPark.inv_park_fcn_ptr(&invPark);
 
 		svm.vAlpha = invPark.vAlpha;
@@ -563,12 +570,30 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
 {
     if (htim->Instance == TIM2)
     {
-        // 1. Read elapsed ticks for the last 60° step (hardware already reset CNT to 0)
-        uint32_t step_ticks = __HAL_TIM_GET_COMPARE(htim, TIM_CHANNEL_1);
-        HALL_setTimeStamp(halHandle, step_ticks);
+        uint32_t period_ticks = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_1);
+        HALL_setTimeStamp(halHandle, period_ticks);
     }
 }
 
+void Hall_App_Init(void)
+{
+    // 1. Initialize handle memory
+    halHandle = HALL_init(&hallObj, sizeof(hallObj));
+
+    // 2. Configure system parameters (STM32G4 @ 170 MHz, 20 kHz PWM)
+    userParams.systemFreq_MHz = 170.0f; // Set to 1.0f if PSC = 169
+    userParams.ctrlFreq_Hz   = 20000.0f;
+
+    HALL_setParams(halHandle, &userParams);
+    HALL_setAngleBuf(halHandle, thetaBuffer);
+    HALL_resetParams(halHandle);
+
+    // 3. Map GPIO pins (e.g., GPIO_PIN_0, GPIO_PIN_1, GPIO_PIN_2)
+    HALL_setGPIOs(halHandle, GPIO_PIN_0, GPIO_PIN_1, GPIO_PIN_2);
+
+    // 4. Start Hardware Timer in Interrupt Mode
+    HAL_TIMEx_HallSensor_Start_IT(&htim2);
+}
 /* USER CODE END 4 */
 
 /**
