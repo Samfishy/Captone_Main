@@ -63,6 +63,7 @@ uint32_t adcResult[NUM_ADC_CHN];
 HALL_Obj hallObj;
 HALL_Handle halHandle;
 USER_Params userParams;
+float speedRef_Hz = 50.0f; // Target direction/speed reference for Hall direction detect
 
 const float thetaBuffer[7] = {
     0.0f,                 // State 0: Invalid
@@ -88,7 +89,25 @@ static void MX_TIM2_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+void Hall_App_Init(void)
+{
+    // 1. Initialize handle memory
+    halHandle = HALL_init(&hallObj, sizeof(hallObj));
 
+    // 2. Configure system parameters (STM32G4 @ 170 MHz, 20 kHz PWM)
+    userParams.systemFreq_MHz = 170.0f; // Set to 1.0f if PSC = 169
+    userParams.ctrlFreq_Hz   = 20000.0f;
+
+    HALL_setParams(halHandle, &userParams);
+    HALL_setAngleBuf(halHandle, thetaBuffer);
+    HALL_resetParams(halHandle);
+
+    // 3. Map GPIO pins (e.g., GPIO_PIN_0, GPIO_PIN_1, GPIO_PIN_2)
+    HALL_setGPIOs(halHandle, GPIO_PIN_0, GPIO_PIN_1, GPIO_PIN_2);
+
+    // 4. Start Hardware Timer in Interrupt Mode
+    HAL_TIMEx_HallSensor_Start_IT(&htim2);
+}
 /* USER CODE END 0 */
 
 /**
@@ -575,25 +594,7 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
     }
 }
 
-void Hall_App_Init(void)
-{
-    // 1. Initialize handle memory
-    halHandle = HALL_init(&hallObj, sizeof(hallObj));
 
-    // 2. Configure system parameters (STM32G4 @ 170 MHz, 20 kHz PWM)
-    userParams.systemFreq_MHz = 170.0f; // Set to 1.0f if PSC = 169
-    userParams.ctrlFreq_Hz   = 20000.0f;
-
-    HALL_setParams(halHandle, &userParams);
-    HALL_setAngleBuf(halHandle, thetaBuffer);
-    HALL_resetParams(halHandle);
-
-    // 3. Map GPIO pins (e.g., GPIO_PIN_0, GPIO_PIN_1, GPIO_PIN_2)
-    HALL_setGPIOs(halHandle, GPIO_PIN_0, GPIO_PIN_1, GPIO_PIN_2);
-
-    // 4. Start Hardware Timer in Interrupt Mode
-    HAL_TIMEx_HallSensor_Start_IT(&htim2);
-}
 /* USER CODE END 4 */
 
 /**
