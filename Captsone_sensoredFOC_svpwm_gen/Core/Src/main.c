@@ -21,7 +21,9 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "svpwm.h"
+#include "foc.h"
+#include "config.h"
+#include "hall.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -44,16 +46,19 @@ ADC_HandleTypeDef hadc1;
 DMA_HandleTypeDef hdma_adc1;
 
 TIM_HandleTypeDef htim1;
+TIM_HandleTypeDef htim2;
 
 /* USER CODE BEGIN PV */
-tSVPWM svpwm = SVPWM_DEFAULTS;
+CLARKE_TYPEDEF   clarke = CLARKE_DEFAULT;
+PARK_TYPEDEF     park = PARK_DEFAULT;
+INV_PARK_TYPEDEF invPark = INV_PARK_DEFAULT;
+PI_TYPEDEF       idController = PI_DEFAULT;
+PI_TYPEDEF       iqController = PI_DEFAULT;
+SVM_TYPEDEF 	 svm = SVM_DEFAULT;
+SMO_TYPEDEF      smo = SMO_DEFAULT;
 
-// Open-loop sweep variables
-float f_electrical = 50.0f;       // Desired output wave frequency (Hz)
-float pwm_frequency = 10000.0f;     // PWM carrier frequency (20 kHz)
-float theta = 2.094f;
-float delta_theta;
-
+float currU = 0.0,currV = 0.0,currW = 0.0;
+uint32_t adcResult[NUM_ADC_CHN];
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -62,41 +67,14 @@ static void MX_GPIO_Init(void);
 static void MX_DMA_Init(void);
 static void MX_ADC1_Init(void);
 static void MX_TIM1_Init(void);
+static void MX_TIM2_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-void SVPWM_OpenLoop_Config(void)
-{
-    // Setup SVPWM structure inputs
-    svpwm.enInType = UsAng;
-    svpwm.fUdc = 48.0f;               // Virtual DC Bus Volts
-    svpwm.fUdcCCRval = 8500.0f;       // Must match TIM1 Period (ARR)
-    svpwm.fUs = 30.0f;                // Desired Voltage Magnitude
 
-    // Calculate angle step per PWM period
-    delta_theta = 2.0f * 3.14159265f * f_electrical / pwm_frequency;
-}
-
-void SVPWM_Process_Update(void)
-{
-    // 1. Increment open-loop electrical angle and wrap at 360° (2*pi)
-    theta += delta_theta;
-    if (theta >= (2.0f * 3.14159265f)) {
-        theta -= (2.0f * 3.14159265f);
-    }
-    svpwm.fAngRad = theta;
-
-    // 2. Run Serhii Yatsenko's SVPWM calculation
-    svpwm.m_calc(&svpwm);
-
-    // 3. Update TIM1 Capture/Compare Shadow Registers directly
-    htim1.Instance->CCR1 = (uint32_t)svpwm.fCCRA;
-    htim1.Instance->CCR2 = (uint32_t)svpwm.fCCRB;
-    htim1.Instance->CCR3 = (uint32_t)svpwm.fCCRC;
-}
 /* USER CODE END 0 */
 
 /**
@@ -131,20 +109,39 @@ int main(void)
   MX_DMA_Init();
   MX_ADC1_Init();
   MX_TIM1_Init();
+  MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
-  SVPWM_OpenLoop_Config();
-  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
-  HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_1);
+  HAL_TIM_PWM_Start(&htim1,TIM_CHANNEL_1);
+  HAL_TIMEx_PWMN_Start(&htim1,TIM_CHANNEL_1);
+  HAL_TIM_PWM_Start(&htim1,TIM_CHANNEL_2);
+  HAL_TIMEx_PWMN_Start(&htim1,TIM_CHANNEL_2);
+  HAL_TIM_PWM_Start(&htim1,TIM_CHANNEL_3);
+  HAL_TIMEx_PWMN_Start(&htim1,TIM_CHANNEL_3);
+  HAL_ADC_Start_DMA(&hadc1,adcResult,NUM_ADC_CHN);
 
-      HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);
-      HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_2);
+  smo.k = SMO_K;
+  smo.Ls = SMO_LS;
+  smo.Rs = SMO_RS;
+  smo.Ts = SMO_TS;
+  smo.a = SMO_A;
 
-      HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_3);
-      HAL_TIMEx_PWMN_Start(&htim1, TIM_CHANNEL_3);
+  idController.kc = ID_KC;
+  idController.ki = ID_KI;
+  idController.kp = ID_KP;
+  idController.outMax = ID_MAX;
+  idController.outMin = ID_MIN;
+  idController.reference = ID_REF;
 
-      // 4. Start Timer Interrupt (This triggers your SVPWM_Process_Update every cycle)
-      __HAL_TIM_ENABLE_IT(&htim1, TIM_IT_UPDATE);
-      HAL_TIM_Base_Start_IT(&htim1);
+  iqController.kc = IQ_KC;
+  iqController.ki = IQ_KI;
+  iqController.kp = IQ_KP;
+  iqController.outMax = IQ_MAX;
+  iqController.outMin = IQ_MIN;
+  iqController.reference = IQ_REF;
+
+  svm.maxMa = SVM_MAX_MA;
+  svm.VDC   = SVM_VDC;
+  svm.timerARR = SVM_TIMER_ARR;
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -174,12 +171,11 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
-  RCC_OscInitStruct.HSIState = RCC_HSI_ON;
-  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+  RCC_OscInitStruct.HSEState = RCC_HSE_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
-  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI;
-  RCC_OscInitStruct.PLL.PLLM = RCC_PLLM_DIV4;
+  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
+  RCC_OscInitStruct.PLL.PLLM = RCC_PLLM_DIV6;
   RCC_OscInitStruct.PLL.PLLN = 85;
   RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
   RCC_OscInitStruct.PLL.PLLQ = RCC_PLLQ_DIV2;
@@ -325,7 +321,7 @@ static void MX_TIM1_Init(void)
   htim1.Instance = TIM1;
   htim1.Init.Prescaler = 0;
   htim1.Init.CounterMode = TIM_COUNTERMODE_CENTERALIGNED1;
-  htim1.Init.Period = 8500-1;
+  htim1.Init.Period = 8499;
   htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim1.Init.RepetitionCounter = 0;
   htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
@@ -397,6 +393,60 @@ static void MX_TIM1_Init(void)
 }
 
 /**
+  * @brief TIM2 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM2_Init(void)
+{
+
+  /* USER CODE BEGIN TIM2_Init 0 */
+
+  /* USER CODE END TIM2_Init 0 */
+
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
+  TIM_HallSensor_InitTypeDef sConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+
+  /* USER CODE BEGIN TIM2_Init 1 */
+
+  /* USER CODE END TIM2_Init 1 */
+  htim2.Instance = TIM2;
+  htim2.Init.Prescaler = 0;
+  htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim2.Init.Period = 4294967295;
+  htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim2, &sClockSourceConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
+  sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
+  sConfig.IC1Filter = 0;
+  sConfig.Commutation_Delay = 0;
+  if (HAL_TIMEx_HallSensor_Init(&htim2, &sConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_OC2REF;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim2, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM2_Init 2 */
+
+  /* USER CODE END TIM2_Init 2 */
+
+}
+
+/**
   * Enable DMA controller clock
   */
 static void MX_DMA_Init(void)
@@ -449,22 +499,76 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
+  /*Configure GPIO pins : PB10 PB4 PB5 */
+  GPIO_InitStruct.Pin = GPIO_PIN_10|GPIO_PIN_4|GPIO_PIN_5;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 
   /* USER CODE END MX_GPIO_Init_2 */
 }
 
 /* USER CODE BEGIN 4 */
-void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc)
 {
-    // Check if the interrupt came from TIM1
-    if (htim->Instance == TIM1)
+
+	if(hadc->Instance == ADC1)
+	{
+
+		currU = adcResult[CHN_U];
+		currV = adcResult[CHN_V];
+		currW = adcResult[CHN_W];
+
+		clarke.ia = currU;
+    clarke.ib = currV;
+    clarke.clarke_fcn_ptr(&clarke);
+
+    smo.iAlpha = clarke.iAlpha;
+    smo.iBeta  = clarke.iBeta;
+    smo.vAlpha = svm.vAlpha;
+		smo.vBeta = svm.vBeta;
+    smo.smo_fcn_ptr(&smo);
+
+		park.iAlpha = clarke.iAlpha;
+		park.iBeta  = clarke.iBeta;
+		park.theta = smo.theta;
+		park.park_fcn_ptr(&park);
+
+		idController.input = park.iD;
+		idController.pi_fcn_ptr(&idController);
+
+		iqController.input = park.iQ;
+		iqController.pi_fcn_ptr(&iqController);
+
+		invPark.vD += idController.controllerOut;
+		invPark.vQ += iqController.controllerOut;
+		invPark.theta = smo.theta;
+		invPark.inv_park_fcn_ptr(&invPark);
+
+		svm.vAlpha = invPark.vAlpha;
+		svm.vBeta = invPark.vBeta;
+		svm.svm_fnc_ptr(&svm);
+
+		__HAL_TIM_SetCompare(&htim1,TIM_CHANNEL_1,svm.dutyA);
+		__HAL_TIM_SetCompare(&htim1,TIM_CHANNEL_2,svm.dutyB);
+		__HAL_TIM_SetCompare(&htim1,TIM_CHANNEL_3,svm.dutyC);
+
+	}
+
+}
+
+void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
+{
+    if (htim->Instance == TIM2)
     {
-        // Execute angle increment and SVPWM calculation, then update CCR shadow registers
-    	HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_4);
-        SVPWM_Process_Update();
+        // 1. Read elapsed ticks for the last 60° step (hardware already reset CNT to 0)
+        uint32_t step_ticks = __HAL_TIM_GET_COMPARE(htim, TIM_CHANNEL_1);
+        HALL_setTimeStamp(halHandle, step_ticks);
     }
 }
+
 /* USER CODE END 4 */
 
 /**
