@@ -14,15 +14,21 @@
 #include "pb_decode.h"
 #include "packing.pb.h"
 
+#include "foc.h"
+#include "config.h"
+#include "hall.h"
+
 #include "Main_Funcs.h"
 #include "ft_ttcan_fd_algorithm.h"
-#include "lvgl_func_cap.h"
-#include "ILI9341_STM32_Driver.h"
+#include "algorithm_motorCtrl.h"
 
 extern FDCAN_HandleTypeDef hfdcan1;
+
 extern TIM_HandleTypeDef htim1;
 extern TIM_HandleTypeDef htim2;
 extern TIM_HandleTypeDef htim3;
+extern TIM_HandleTypeDef htim4;
+
 extern ADC_HandleTypeDef hadc1;
 
 FDCAN_TxHeaderTypeDef Tx_can;
@@ -49,6 +55,43 @@ volatile uint8_t  can_sync       = 1 ;
 volatile uint8_t  fault_flag     = 0 ;
 volatile uint8_t  curr_screen    = 1 ;
 
+CLARKE_TYPEDEF   clarke = CLARKE_DEFAULT;
+PARK_TYPEDEF     park = PARK_DEFAULT;
+INV_PARK_TYPEDEF invPark = INV_PARK_DEFAULT;
+PI_TYPEDEF       idController = PI_DEFAULT;
+PI_TYPEDEF       iqController = PI_DEFAULT;
+SVM_TYPEDEF 	 svm = SVM_DEFAULT;
+SMO_TYPEDEF      smo = SMO_DEFAULT;
+
+float currU = 0.0,currV = 0.0,currW = 0.0;
+uint32_t adcResult;
+
+HALL_Obj hallObj;
+HALL_Handle halHandle;
+USER_Params userParams;
+float speedRef_Hz = 50.0f; // Target direction/speed reference for Hall direction detect
+
+const float thetaBuffer[7] = {
+    0.0f,                 // State 0: Invalid
+    0.0f,                 // State 1: 0°
+    2.0943951f,           // State 2: 120° (2π/3)
+    1.0471975f,           // State 3: 60°  (π/3)
+    4.1887902f,           // State 4: 240° (4π/3)
+    5.2359877f,           // State 5: 300° (5π/3)
+    3.1415926f            // State 6: 180° (π)
+};
+
+uint16_t map(uint16_t x, uint16_t in_min, uint16_t in_max, uint16_t out_min, uint16_t out_max)
+{
+    return (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min;
+}
+
+void MainInit(void)
+{
+	Hall_App_Init();
+	TTCANFD_MainInit();
+}
+
 void MainLoop()
 {
 	while(1)
@@ -57,24 +100,3 @@ void MainLoop()
 	}
 }
 
-void MainInit(void)
-{
-	ILI9341_Init();
-	lvgl_display_init();
-
-	HAL_ADC_Start(&hadc1);
-
-	HAL_TIM_Base_Start_IT(&htim2);
-	__HAL_TIM_SET_COUNTER(&htim2,0);
-
-	HAL_TIM_Base_Start_IT(&htim3);
-
-	HAL_GPIO_WritePin(GPIOA, GPIO_PIN_0, 0);
-
-	TTCANFD_MainInit();
-}
-
-uint16_t map(uint16_t x, uint16_t in_min, uint16_t in_max, uint16_t out_min, uint16_t out_max)
-{
-    return (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min;
-}
