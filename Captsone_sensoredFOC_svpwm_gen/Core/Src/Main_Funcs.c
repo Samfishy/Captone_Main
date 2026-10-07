@@ -40,6 +40,8 @@ uint8_t	Tx_can_data1[64];
 uint8_t	Rx_can_data[64];
 uint32_t rx_data[1024];
 
+
+
 volatile uint16_t last_tick      = 0 ;
 volatile uint32_t set_spd        = 0 ;
 volatile uint32_t set_spd_raw    = 0 ;

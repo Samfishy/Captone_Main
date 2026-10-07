@@ -79,7 +79,13 @@ struct TTCANFD_Mess can_test_matrix[] = {
 	    { 0,0x04,"CURRspeed", 1, FDCAN_DLC_BYTES_1,  5, {0}, 0, 0},
 	    { 0,0x05,"RPM"      , 1, FDCAN_DLC_BYTES_2, 10, {0}, 0, 0},
 	    { 0,0x06,"PWMvals"  , 3, FDCAN_DLC_BYTES_3,  5, {0}, 0, 0},
-	    { 2,0x0D,"FREE"     , 2, FDCAN_DLC_BYTES_8, 10, {0}, 0, 0}
+	    { 2,0x0D,"FREE"     , 2, FDCAN_DLC_BYTES_8, 10, {0}, 0, 0},
+		{ 1,0xF ,"LOW"      , 2, FDCAN_DLC_BYTES_2, 10, {0}, 0, 0},
+		{ 1,0xE ,"HIGH"     , 2, FDCAN_DLC_BYTES_2, 10, {0}, 0, 0},
+		{ 1,0x10,"N_FLT"    , 2, FDCAN_DLC_BYTES_2, 10, {0}, 0, 0},
+		{ 1,0x11 ,"FLT"     , 2, FDCAN_DLC_BYTES_2, 10, {0}, 0, 0},
+	    { 0,0xff,"BCK_MSG"  , 8, FDCAN_DLC_BYTES_8, 10, {0}, 0, 0}
+
 };
 
 #endif /* INC_FT_TTCAN_FD_TABLES_H_ */

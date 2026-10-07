@@ -12,7 +12,7 @@
 
 void canFD_debugTX(void);
 void TTCANFD_MainInit(void);
-void ft_ttcan_fd_tx(TIM_HandleTypeDef *htim);
+void ft_ttcan_fd_tx(TIM_HandleTypeDef *htim,int mess_norm, int seq);
 void ft_ttcan_fd_logic(TIM_HandleTypeDef *htim);
 void ft_ttcan_fd_rx(void);
 
