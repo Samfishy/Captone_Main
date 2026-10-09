@@ -16,9 +16,9 @@ extern FDCAN_TxHeaderTypeDef Tx_can;
 extern FDCAN_RxHeaderTypeDef Rx_can;
 extern FDCAN_TxEventFifoTypeDef TxEvent;
 
-extern uint8_t	Tx_can_data1[];
-extern uint8_t	Rx_can_data[];
-extern uint32_t rx_data[];
+extern uint8_t	Tx_can_data1[64];
+extern uint8_t	Rx_can_data[64];
+extern uint32_t rx_data[1024];
 extern uint8_t  bc_norm;
 
 //stm32

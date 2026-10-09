@@ -16,6 +16,8 @@ volatile int index_1 = 0, rx_data_after_rx[64],index_rx = 0,send_cmpt = 0;
 volatile uint32_t welp = 0,timer_rev = 0;
 volatile uint32_t timer =0,debug_time1 =0, debug_time = 0,timer_ini =0,debug_time2 = 0;
 
+uint16_t fault_td;
+volatile int fault_block = 0,index_log = 0, once = 0;
 volatile uint16_t WCET = 100;
 uint8_t mess_no = 8;
 volatile uint8_t  bc_norm = 0, mt_pointer_norm = 0, mess_norm = 0, td_norm = 0, ta_norm = 0, mode_switch = 0, fault_no = 0, first_fault = 0, ta_norm_set = 0;
@@ -30,7 +32,6 @@ extern TIM_HandleTypeDef htim3;
 
 extern	FDCAN_TxHeaderTypeDef Tx_can;
 extern	FDCAN_RxHeaderTypeDef Rx_can;
-
 extern	FDCAN_TxEventFifoTypeDef TxEvent;
 
 extern	uint8_t	 Tx_can_data1[64];
@@ -246,10 +247,18 @@ void ft_ttcan_fd_rx()
 		  	send_cmpt = 1;
 		  	//HAL_GPIO_WritePin(GPIOC, GPIO_PIN_4, 0);
 
-			for(int i = 0; i < (int)Rx_can.DataLength;i++)
-			{
-				rx_data_after_rx[i] = (int)Rx_can_data[i];
-			}
+		  	if(welp == can_test_matrix[3].id)
+		  	{
+		  		set_spd = (uint32_t)Rx_can_data[0];
+		  	}
+		  	else
+		  	{
+				for(int i = 0; i < (int)Rx_can.DataLength;i++)
+				{
+					rx_data_after_rx[i] = (int)Rx_can_data[i];
+				}
+		  	}
+
 
 			//HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_2);
 
@@ -493,27 +502,122 @@ void ft_ttcanfd_fmCheck(TIM_HandleTypeDef *htim)
 {
 	if(send_cmpt == 1)
 	{
-		send_cmpt = 0;
+   		//TTCAN_tx(16,0);
+	}
+	else if(send_cmpt == 0)
+	{
+		//fault_id_sent = fault_id;
+
+     	if(fault_mode == 0)
+     	{
+//     		log1.id_tx[index_log_tx] = fault_id*1000;
+//     		log1.timestamp_tx[index_log_tx] = __HAL_TIM_GET_COUNTER(&htim2);
+//     		index_log_tx++;
+
+     		if(mode_switch == 1)
+     		{
+         		if(fault_id%2 == 0)
+         		{
+             		first_fault = 1;
+            		fault_mode = 1;
+        			//HAL_GPIO_WritePin(GPIOA, GPIO_PIN_10, 1);
+            		mess_no = 14;
+
+            		fault_mode_bc_pt = bc_norm;
+            		fault_mode_mx_pt = mt_pointer_norm-2;
+         		}
+     		}
+     		else
+     		{
+             	first_fault = 1;
+            	fault_mode = 1;
+    			//HAL_GPIO_WritePin(GPIOA, GPIO_PIN_10, 1);
+            	mess_no = 14;
+
+            	fault_mode_bc_pt = bc_norm;
+            	fault_mode_mx_pt = mt_pointer_norm-2;
+     		}
+
+     		if(fault_id == 12 && once == 0)
+    		{
+    			fault_12 = 1;
+    			once++;
+    			if(mode_switch == 0)
+    			{
+            		__HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_3,3150);
+    			}
+    			else
+    			{
+            		__HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_3,3750);
+    			}
+    		}
+
+    		int welp = fault_id*1000+fault_mode_bc_pt*100+fault_mode_mx_pt;
+    		ft_ttcan_fd_tx(htim,11,welp);
+     	}
+     	else
+     	{
+     		//logging_tx();
+
+     		int welp1 = fault_id*1000+index_log;
+
+//     		log1.id_tx[index_log_tx] = welp1;
+//     		log1.timestamp_tx[index_log_tx] = __HAL_TIM_GET_COUNTER(&htim2);
+//     		index_log_tx++;
+
+         	ft_ttcan_fd_tx(htim,11,welp1);
+     	}
+
+     	//if(fault_id_sent == 2)
+     	{
+     		//HAL_GPIO_WritePin(GPIOB, GPIO_PIN_10, 1);
+     	}
+     	//else if(fault_id_sent == 4)
+     	{
+     		//HAL_GPIO_WritePin(GPIOB, GPIO_PIN_14, 1);
+     	}
+	}
+}
+
+void ft_ttcanfd_critCheck(TIM_HandleTypeDef *htim)
+{
+	if(send_cmpt == 1)
+	{
+      	send_cmpt = 0;
 	}
 	else if(send_cmpt == 0)
 	{
 		if(fault_message_flag == 0)
 		{
-			HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_3);
-
 			if(fault_mode == 0)
-			{
+      	     {
 
-				HAL_GPIO_WritePin(GPIOC,GPIO_PIN_4, 1);
-				mode_switch = 1;
-			}
-			else
-			{
-				mode_switch_flag = 1;
-			}
+          	    //HAL_GPIO_WritePin(GPIOC,GPIO_PIN_4, 1);
+             	mode_switch = 1;
+      	     }
+      	     else
+      	     {
+      	    	 mode_switch_flag = 1;
+      	     }
 
-			ft_ttcan_fd_tx(htim,15,0);
+    		ft_ttcan_fd_tx(htim,9,0);
 		}
+	}
+
+    if(fault_free == 1 && fault_12 == 0)
+    {
+
+        free_time_flag = 1;
+    	tim1 = __HAL_TIM_GET_COUNTER(&htim1);
+    	fault_free = 0;
+        fault_messages_flag = 1;
+
+    }
+
+    if(once == 1)
+	{
+		fault_12 = 0;
+		once = 0;
 	}
 }
 
@@ -530,5 +634,9 @@ void ft_ttcan_fd_logic(TIM_HandleTypeDef *htim)
     else if(htim->Channel == HAL_TIM_ACTIVE_CHANNEL_4)  // TA check window
     {
     	ft_ttcanfd_fmCheck(htim);
+    }
+    else if(htim->Channel == HAL_TIM_ACTIVE_CHANNEL_1)  // Crit check window
+    {
+    	ft_ttcanfd_critCheck(htim);
     }
 }
