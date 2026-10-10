@@ -4,9 +4,12 @@
  *  Created on: 1 Oct 2026
  *      Author: samfishy
  */
-#include "ft_ttcan_fd_algorithm.h"
-#include "ft_ttcan_fd_tables.h"
+#include "main.h"
 #include "Main_Funcs.h"
+#include "ft_ttcan_fd_algorithm.h"
+#include "ft_ttcanfd_message_processing.h"
+#include "ft_ttcan_fd_tables.h"
+
 
 volatile uint32_t debug[3][1024] = {0};
 volatile int i0=0,i1=0,i2=0;
@@ -38,12 +41,6 @@ extern	uint8_t	 Tx_can_data1[64];
 extern	uint8_t	 Rx_can_data[64];
 extern	uint32_t rx_data[1024];
 
-int32_t tim = 0;
-volatile int fault_mode = 0, mode_switch_flag = 0,fault_messages_flag = 0, fault_free = 0, fault_12  = 0,free_time_flag = 0;
-int index_mc = 0, index_bc = 0,index_log_tx = 0,index_log_rx = 0,index_all = 0 ,index_condi = 0,i3 = 0;
-
-int32_t tim1 =0 ;
-
 //lvgl ui
 extern uint32_t last_tick   ;
 extern uint32_t set_spd_raw ;
@@ -59,6 +56,14 @@ extern uint8_t  node2_active;
 extern uint8_t  can_sync    ;
 extern uint8_t  fault_flag  ;
 extern uint8_t  curr_screen ;
+
+
+int32_t tim = 0;
+volatile int fault_mode = 0, mode_switch_flag = 0,fault_messages_flag = 0, fault_free = 0, fault_12  = 0,free_time_flag = 0;
+int index_mc = 0, index_bc = 0,index_log_tx = 0,index_log_rx = 0,index_all = 0 ,index_condi = 0,i3 = 0;
+
+int32_t tim1 =0 ;
+
 
 void canFD_debugTX()
 {
@@ -94,27 +99,27 @@ void TTCANFD_MainInit()
 	Tx_can.MessageMarker		 = 0;
 }
 
-void TTCAN_loop()
+void TTCAN_loop(uint8_t* seq,uint8_t index_1)
 {
 	for(int i = 0; i < can_test_matrix[index_1].dlc; i++)
 	{
-		Tx_can_data1[i] =  can_test_matrix[index_1].data[i];
+		Tx_can_data1[i] =  seq[i];
 	}
 }
 
-void ft_ttcan_fd_tx(TIM_HandleTypeDef *htim,int mess_norm, int seq)
+void ft_ttcan_fd_tx(TIM_HandleTypeDef *htim,int mess_norm, uint8_t* seq)
 {
 	Tx_can.DataLength = can_test_matrix[mess_norm].ttcan_def;
 	Tx_can.Identifier = can_test_matrix[mess_norm].id;
 
-	if(Tx_can.Identifier == can_test_matrix[18].id)
+	if( Tx_can.Identifier > 0 && Tx_can.Identifier <= 6)
 	{
-
+		TTCAN_loop(seq,mess_norm);
 	}
-
-	if( Tx_can.Identifier !=  can_test_matrix[13].id)
+	else
 	{
-		TTCAN_loop(seq);
+		//TTCAN_loop(&seq,5);
+		//HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_0);
 	}
 
     if (HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) > 0)
@@ -249,7 +254,7 @@ void ft_ttcan_fd_rx()
 
 		  	if(welp == can_test_matrix[3].id)
 		  	{
-		  		set_spd = (uint32_t)Rx_can_data[0];
+		  		set_spd_rx();
 		  	}
 		  	else
 		  	{
@@ -412,11 +417,52 @@ void ft_ttcanfd_ms(TIM_HandleTypeDef *htim)
 
 		if(can_test_matrix[mess_norm].rx_tx == 0 && can_test_matrix[mess_norm].id != 13)
 		{
-			int idx = mess_norm*1000;
+			uint32_t id = mess_norm*1000;
+			uint8_t* idx = (uint8_t *)id;
 
 			if(fault == 0)
 			{
-				ft_ttcan_fd_tx(htim,mess_norm,idx);
+				if(can_test_matrix[mess_norm].id == 4)
+				{
+					//tesing vals
+					curr_spd = (curr_spd < set_spd) ? curr_spd + 1 : 0;
+					//need to implement real_vals
+					uint8_t curr_spd_can = (uint8_t)curr_spd;
+					ft_ttcan_fd_tx(htim,mess_norm,&curr_spd_can);
+				}
+				else if(can_test_matrix[mess_norm].id == 5)
+				{
+					rpm = curr_spd * 60;
+					//tesing vals
+					uint8_t rpm_can[2] = {0};
+					rpm_can[0] = ((rpm>>8) & 0xff);
+					rpm_can[1] = ((rpm) & 0xff);
+					//need to implement real_vals
+					ft_ttcan_fd_tx(htim,mess_norm,rpm_can);
+				}
+				else if(can_test_matrix[mess_norm].id == 6)
+				{
+					//tesing vals
+					pwm_u = (pwm_u + 2) % 100;
+					pwm_v = (pwm_v + 3) % 100;
+					pwm_w = (pwm_w + 4) % 100;
+
+					  uint8_t pwm_u_8 = (uint8_t)pwm_u;
+					  uint8_t pwm_v_8 = (uint8_t)pwm_v;
+					  uint8_t pwm_w_8 = (uint8_t)pwm_w;
+
+					  uint8_t pwm_uvw_can_short[3] = {0};
+					  pwm_uvw_can_short[0] = pwm_u_8;
+					  pwm_uvw_can_short[1] = pwm_v_8;
+					  pwm_uvw_can_short[2] = pwm_w_8;
+					  //need to implement real_vals
+					  ft_ttcan_fd_tx(htim,mess_norm,pwm_uvw_can_short);
+
+				}
+				else
+				{
+					//ft_ttcan_fd_tx(htim,mess_norm,idx);
+				}
 			}
 		}
 		else if(can_test_matrix[mess_norm].id != 13)
@@ -552,20 +598,21 @@ void ft_ttcanfd_fmCheck(TIM_HandleTypeDef *htim)
     			}
     		}
 
-    		int welp = fault_id*1000+fault_mode_bc_pt*100+fault_mode_mx_pt;
-    		ft_ttcan_fd_tx(htim,11,welp);
+    		uint32_t welp = fault_id*1000+fault_mode_bc_pt*100+fault_mode_mx_pt;
+            uint8_t* welp_can = (uint8_t*)welp;
+    		ft_ttcan_fd_tx(htim,11, welp_can);
      	}
      	else
      	{
      		//logging_tx();
 
-     		int welp1 = fault_id*1000+index_log;
-
+     		uint32_t welp1 = fault_id*1000+index_log;
+            uint8_t* welp1_can = (uint8_t*)welp1;
 //     		log1.id_tx[index_log_tx] = welp1;
 //     		log1.timestamp_tx[index_log_tx] = __HAL_TIM_GET_COUNTER(&htim2);
 //     		index_log_tx++;
 
-         	ft_ttcan_fd_tx(htim,11,welp1);
+         	ft_ttcan_fd_tx(htim,11,welp1_can);
      	}
 
      	//if(fault_id_sent == 2)
