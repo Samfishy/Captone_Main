@@ -148,20 +148,27 @@ void Hall_App_Init()
 
 void encoder_motorCtrl_z(TIM_HandleTypeDef *htim)
 {
-	uint32_t encoder_counter_val = __HAL_TIM_GET_COUNTER(htim);
-	float time_delay = (((float)encoder_counter_val - (float)encoder_counter_past_val)/(float)10000000);
+	uint32_t current_ticks = __HAL_TIM_GET_COUNTER(htim); // Read TIM2
 
-	rpm = 60/time_delay;
+	// 32-bit unsigned tick difference (handles TIM2 overflow cleanly)
+	uint32_t dt_ticks = current_ticks - encoder_counter_past_val;
+	encoder_counter_past_val = current_ticks;
 
-	__HAL_TIM_SET_COUNTER(&htim8,0);
+	if (dt_ticks > 0)
+	{
+		float time_delay = (float)dt_ticks / TIM2_FREQ_HZ;
+		float raw_rpm    = 60.0f / time_delay;
 
-	encoder_counter_past_val = encoder_counter_val;
+		if (raw_rpm < MAX_RPM_LIMIT)
+		{
+			rpm_z = (0.3f * raw_rpm) + (0.7f * rpm_z);
+	    }
+	}
 
-/*    uint32_t now = __HAL_TIM_GET_COUNTER(htim);      // htim2
-    uint32_t dt  = now - encoder_counter_past_val;
-    encoder_counter_past_val = now;
-    if (dt > 0) rpm = (uint16_t)fminf(60.0f * 10000000 / (float)dt, 65535.0f);
-*/
+	// DO NOT call __HAL_TIM_SET_COUNTER(&htim8, 0) here!
+	// TIM8 automatically rolls over at 4095 -> 0 without CPU latency.
+
+	z_pulse_last_systime = HAL_GetTick();
 }
 
 void encoder_motorCtrl_ab(TIM_HandleTypeDef *htim)
