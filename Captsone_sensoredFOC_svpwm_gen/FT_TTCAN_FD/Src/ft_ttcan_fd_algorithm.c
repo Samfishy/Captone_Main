@@ -425,7 +425,14 @@ void ft_ttcanfd_ms(TIM_HandleTypeDef *htim)
 				if(can_test_matrix[mess_norm].id == 4)
 				{
 					//tesing vals
-					curr_spd = (curr_spd < set_spd) ? curr_spd + 1 : 0;
+					if(curr_spd < set_spd)
+					{
+						curr_spd++;
+					}
+					else if(set_spd < curr_spd)
+					{
+						curr_spd--;
+					}
 					//need to implement real_vals
 					uint8_t curr_spd_can = (uint8_t)curr_spd;
 					ft_ttcan_fd_tx(htim,mess_norm,&curr_spd_can);
