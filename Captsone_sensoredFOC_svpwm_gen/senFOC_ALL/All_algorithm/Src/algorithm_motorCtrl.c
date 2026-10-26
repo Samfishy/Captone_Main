@@ -188,24 +188,25 @@ void Hall_App_Init()
 
 void encoder_motorCtrl_z(TIM_HandleTypeDef *htim)
 {
-	/*uint32_t encoder_counter_val = __HAL_TIM_GET_COUNTER(htim);
+	uint32_t encoder_counter_val = __HAL_TIM_GET_COUNTER(htim);
 	float time_delay = (((float)encoder_counter_val - (float)encoder_counter_past_val)/(float)10000000);
 
 	rpm = 60/time_delay;
 
 	__HAL_TIM_SET_COUNTER(&htim8,0);
 
-	encoder_counter_past_val = encoder_counter_val;*/
+	encoder_counter_past_val = encoder_counter_val;
 
-    uint32_t now = __HAL_TIM_GET_COUNTER(htim);      // htim2
+/*    uint32_t now = __HAL_TIM_GET_COUNTER(htim);      // htim2
     uint32_t dt  = now - encoder_counter_past_val;
     encoder_counter_past_val = now;
     if (dt > 0) rpm = (uint16_t)fminf(60.0f * 10000000 / (float)dt, 65535.0f);
+*/
 }
 
 void encoder_motorCtrl_ab(TIM_HandleTypeDef *htim)
 {
-/*    uint32_t period_ticks = __HAL_TIM_GET_COUNTER(&htim2);
+    uint32_t period_ticks = __HAL_TIM_GET_COUNTER(&htim2);
     time_diff_encoder     = period_ticks - encoder_past_val;
     time_diff_encoder     = time_diff_encoder/10000000.0f;
 
@@ -213,7 +214,7 @@ void encoder_motorCtrl_ab(TIM_HandleTypeDef *htim)
 	count = (int16_t)counter;
 
 	theta = (((float)count*2)*PI/4096.0f);
-	theta_e = fmodf(theta*4, 2*PI);
+	theta_e = theta*4;
 
 	if(count < past_count)
 	{
@@ -231,11 +232,11 @@ void encoder_motorCtrl_ab(TIM_HandleTypeDef *htim)
 
 	encoder_past_val = period_ticks;
 	past_count = count;
- */
+
 }
 
 // 0 = open-loop rotation (find direction), 1 = align + closed loop
-#define MC_MODE   1
+#define MC_MODE   0
 
 #define OL_VD        0.5f      // test voltage (V), raise slowly if rotor doesn't follow
 #define OL_FREQ_HZ   5.0f      // electrical Hz for the open-loop test
@@ -251,7 +252,7 @@ static void pi_reset_all(void)
 
 void adcInjected_motorCtrl(ADC_HandleTypeDef* hadc)
 {
-    // currents
+/*    // currents
     curr_raw[0] = HAL_ADCEx_InjectedGetValue(hadc, ADC_INJECTED_RANK_1);
     curr_raw[1] = HAL_ADCEx_InjectedGetValue(hadc, ADC_INJECTED_RANK_2);
     currU = map_float((float)curr_raw[0], 1226.0f, 2854.0f, -5.0f, 5.0f);
@@ -345,4 +346,63 @@ void adcInjected_motorCtrl(ADC_HandleTypeDef* hadc)
     __HAL_TIM_SetCompare(&htim1, TIM_CHANNEL_1, svm.dutyA);
     __HAL_TIM_SetCompare(&htim1, TIM_CHANNEL_2, svm.dutyB);
     __HAL_TIM_SetCompare(&htim1, TIM_CHANNEL_3, svm.dutyC);
+    */
+
+	uint32_t period_ticks = __HAL_TIM_GET_COUNTER(&htim2);
+	difference   =  period_ticks - past_val;
+	difference   =  difference/10000000;
+
+	OmController.Ts   = difference;
+	idController.Ts   = difference;
+	iqController.Ts   = difference;
+
+	curr_raw[0] = HAL_ADCEx_InjectedGetValue(hadc, ADC_INJECTED_RANK_1);
+	curr_raw[1] = HAL_ADCEx_InjectedGetValue(hadc, ADC_INJECTED_RANK_2);
+
+	currU = map_float((float)curr_raw[0], 1226.0f, 2854.0f, -5.0f, 5.0f);
+	currV = map_float((float)curr_raw[1], 1226.0f, 2854.0f, -5.0f, 5.0f);
+
+	//HAL_ADC_PollForConversion(&hadc2, 1);
+	//raw  = HAL_ADC_GetValue(&hadc2);
+	//Om_adc_in = map( raw , 0, 4095, 0, 30);
+	Om_adc_in = 5;
+
+	clarke.ia = currU;
+	clarke.ib = currV;
+	clarke.clarke_fcn_ptr(&clarke);
+
+	park.iAlpha = clarke.iAlpha;
+	park.iBeta  = clarke.iBeta ;
+	park.theta  = theta_e;
+	park.park_fcn_ptr(&park)   ;
+
+	//	om_ref_update_temp
+
+	OmController.reference = Om_adc_in;
+	OmController.input =  Om_adc_in*0.50;
+	OmController.pi_fcn_ptr(&OmController);
+
+	//idController.input = park.iD;
+	idController.input = ID_REF*0.50;
+	idController.pi_fcn_ptr(&idController);
+
+	//iqController.input = park.iQ;
+	iqController.reference = OmController.controllerOut;
+	iqController.input = (OmController.controllerOut)*0.50;
+	iqController.pi_fcn_ptr(&iqController);
+
+	invPark.vD     = idController.controllerOut;
+	invPark.vQ     = iqController.controllerOut;
+	invPark.theta  = OmController.reference*(period_ticks/1000000)*4;
+	invPark.inv_park_fcn_ptr(&invPark)         ;
+
+	svm.vAlpha = invPark.vAlpha ;
+	svm.vBeta  = invPark.vBeta  ;
+	svm.svm_fnc_ptr(&svm);
+
+	__HAL_TIM_SetCompare(&htim1,TIM_CHANNEL_1,svm.dutyA);
+	__HAL_TIM_SetCompare(&htim1,TIM_CHANNEL_2,svm.dutyB);
+	__HAL_TIM_SetCompare(&htim1,TIM_CHANNEL_3,svm.dutyC);
+
+	past_val =  period_ticks;
 }

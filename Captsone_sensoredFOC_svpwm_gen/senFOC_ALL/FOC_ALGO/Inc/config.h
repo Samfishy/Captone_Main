@@ -24,7 +24,7 @@
 #define OM_KC 			0.001
 #define OM_KI 			0.001
 #define OM_KP 			2
-#define OM_MAX 			30
+#define OM_MAX 			300
 #define OM_MIN			0
 #define OM_REF 			0
 

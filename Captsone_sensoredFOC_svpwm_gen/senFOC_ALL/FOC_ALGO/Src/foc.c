@@ -66,7 +66,7 @@ void PI_Controller(PI_TYPEDEF* pi)
     if (effort > pi->outMax) {
         pi->controllerOut = pi->outMax;
         // Clamp integral: (Optional but recommended)
-        pi->integralTerm = pi->outMax - p_out; 
+       pi->integralTerm = pi->outMax - p_out;
     } else if (effort < pi->outMin) {
         pi->controllerOut = pi->outMin;
         pi->integralTerm = pi->outMin - p_out;
