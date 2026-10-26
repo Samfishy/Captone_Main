@@ -19,5 +19,6 @@ struct Data_Loging{
 void MainLoop(void);
 void MainInit(void);
 uint16_t map(uint16_t x, uint16_t in_min, uint16_t in_max, uint16_t out_min, uint16_t out_max);
+float map_float(float x, float in_min, float in_max, float out_min, float out_max);
 
 #endif /* INC_MAIN_FUNCS_H_ */

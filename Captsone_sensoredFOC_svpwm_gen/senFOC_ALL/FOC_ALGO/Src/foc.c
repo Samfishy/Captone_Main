@@ -51,7 +51,7 @@ void LPF_Filter(LPF_TYPEDEF* lpf)
 //PI CONTROLLER WITH ANTI-WINDUP
 void PI_Controller(PI_TYPEDEF* pi)
 {
-    float error = pi->reference - pi->input;
+	float error = pi->reference - pi->input;
     
     // Proportional term
     float p_out = pi->kp * error;

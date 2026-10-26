@@ -30,6 +30,7 @@ extern TIM_HandleTypeDef htim3;
 extern TIM_HandleTypeDef htim4;
 
 extern ADC_HandleTypeDef hadc1;
+extern ADC_HandleTypeDef hadc2;
 
 FDCAN_TxHeaderTypeDef Tx_can;
 FDCAN_RxHeaderTypeDef Rx_can;
@@ -39,8 +40,6 @@ FDCAN_TxEventFifoTypeDef TxEvent;
 uint8_t	Tx_can_data1[64];
 uint8_t	Rx_can_data[64];
 uint32_t rx_data[1024];
-
-
 
 volatile uint16_t last_tick      = 0 ;
 volatile uint32_t set_spd        = 0 ;
@@ -62,9 +61,10 @@ PARK_TYPEDEF     park = PARK_DEFAULT;
 INV_PARK_TYPEDEF invPark = INV_PARK_DEFAULT;
 PI_TYPEDEF       idController = PI_DEFAULT;
 PI_TYPEDEF       iqController = PI_DEFAULT;
+PI_TYPEDEF       OmController = PI_DEFAULT;
 SVM_TYPEDEF 	 svm = SVM_DEFAULT;
-SMO_TYPEDEF      smo = SMO_DEFAULT;
 
+uint32_t currU_raw = 0.0,currV_raw = 0.0,currW_raw = 0.0;
 float currU = 0.0,currV = 0.0,currW = 0.0;
 uint32_t adcResult;
 
@@ -72,6 +72,20 @@ HALL_Obj hallObj;
 HALL_Handle halHandle;
 USER_Params userParams;
 float speedRef_Hz = 50.0f; // Target direction/speed reference for Hall direction detect
+
+float init_op_ref_iq = 0;
+uint32_t past_val = 0;
+float difference = 0 ;
+float theta = 0;
+float theta_e = 0;
+
+uint16_t Encoder_Val = 0;
+uint8_t iniA = 0, iniB = 0, rotation = 0;
+uint32_t direcA = 0, direcB = 0;
+uint32_t encoder_counter_past_val = 0;
+
+uint16_t Om_adc_in = 0;
+uint32_t raw  = 0;
 
 const float thetaBuffer[7] = {
     0.0f,                 // State 0: Invalid
@@ -88,9 +102,15 @@ uint16_t map(uint16_t x, uint16_t in_min, uint16_t in_max, uint16_t out_min, uin
     return (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min;
 }
 
+float map_float(float x, float in_min, float in_max, float out_min, float out_max)
+{
+    return (((float)x) - ((float)in_min)) * (((float)out_max) - ((float)out_min)) / (((float)in_max) - ((float)in_min)) + ((float)out_min);
+}
+
 void MainInit(void)
 {
 	Hall_App_Init();
+	HAL_ADC_Start(&hadc2);
 	TTCANFD_MainInit();
 }
 
@@ -98,7 +118,10 @@ void MainLoop()
 {
 	while(1)
 	{
-
+//		HAL_ADC_PollForConversion(&hadc2, 10);
+//
+//		raw  = HAL_ADC_GetValue(&hadc2);
+//		vals = map( raw , 0, 4095, 0, 8500);
 	}
 }
 

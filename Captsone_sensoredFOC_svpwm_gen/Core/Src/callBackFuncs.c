@@ -40,7 +40,11 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
 {
     if (htim->Instance == TIM2)
     {
-    	timIc_motorCtrl(htim);
+
+    }
+    else
+    {
+		encoder_motorCtrl_ab(htim);
     }
 }
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
@@ -53,7 +57,10 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 // Gate Driver Faults
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
-
+	if(GPIO_Pin == GPIO_PIN_4)
+	{
+    	encoder_motorCtrl_z(&htim2);
+	}
 }
 
 
