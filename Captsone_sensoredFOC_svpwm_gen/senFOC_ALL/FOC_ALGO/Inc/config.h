@@ -10,24 +10,30 @@
 #define POLE_PAIRS          4.0f                      // Rotor pole pairs
 
 // --- PI Controller Gain Defaults ---
+
+#define ID_KC				1
 #define ID_KP               2.0f
-#define ID_KI               500.0f                    // Ki scaled for physical Ts
+#define ID_KI               1                   // Ki scaled for physical Ts
 #define ID_MAX              10.0f
 #define ID_MIN              -10.0f
 #define ID_REF              0.0f
 
+#define IQ_KC				1
 #define IQ_KP               2.0f
-#define IQ_KI               500.0f
+#define IQ_KI               1
 #define IQ_MAX              10.0f
 #define IQ_MIN              -10.0f
 
-#define OM_KP               0.15f
-#define OM_KI               5.0f
+#define OM_KC				1
+#define OM_KP               2.0f
+#define OM_KI               1
 #define OM_MAX              IQ_MAX                    // Speed loop output saturates at max Iq reference
 #define OM_MIN              IQ_MIN
 
 #define SVM_MAX_MA          0.577f
 #define SVM_VDC             24.0f
 #define SVM_TIMER_ARR       8499
+
+#define MAX_ACCEL_RAD_S2   200.0f
 
 #endif

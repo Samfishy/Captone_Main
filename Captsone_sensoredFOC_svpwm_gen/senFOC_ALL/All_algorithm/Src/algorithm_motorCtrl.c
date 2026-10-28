@@ -31,6 +31,7 @@ extern PI_TYPEDEF       iqController;
 extern PI_TYPEDEF       OmController;
 
 extern uint16_t         rpm;
+float raw_rpm  ;
 
 extern SVM_TYPEDEF 	    svm;
 extern SMO_TYPEDEF      smo;
@@ -68,11 +69,15 @@ int16_t counter = 0;
 int16_t count = 0;
 int16_t past_count =0;
 float   omega_feedback =0;
+float   Om_ref_ramped =0;
 uint32_t encoder_counter = 0, encoder_past_val = 0;
 float   time_diff_encoder =0;
+volatile uint32_t z_pulse_last_systime = 0;
 
 int16_t  d = 0;
 uint16_t cnt =0;
+
+uint32_t dt_ticks ;
 
 void diffrential(DIFF_TYPEDEF *diff)
 {
@@ -118,12 +123,11 @@ void Hall_App_Init()
 	idController.integralTerm = 0; idController.controllerOut = 0;
 	iqController.integralTerm = 0; iqController.controllerOut = 0;
 
-	OmController.Ts = SPEED_TS;
+	OmController.Ts = SPEED_LOOP_TS  ;
 	idController.Ts = CURRENT_LOOP_TS;
 	iqController.Ts = CURRENT_LOOP_TS;
 
 	iqController.reference = 0;
-	prev_cnt = (uint16_t)__HAL_TIM_GET_COUNTER(&htim8);
 	encoder_counter_past_val = __HAL_TIM_GET_COUNTER(&htim2);
 
 	idController.kc = ID_KC;
@@ -148,27 +152,24 @@ void Hall_App_Init()
 
 void encoder_motorCtrl_z(TIM_HandleTypeDef *htim)
 {
-	uint32_t current_ticks = __HAL_TIM_GET_COUNTER(htim); // Read TIM2
+	uint32_t current_ticks = __HAL_TIM_GET_COUNTER(&htim2); // Read TIM2
 
 	// 32-bit unsigned tick difference (handles TIM2 overflow cleanly)
-	uint32_t dt_ticks = current_ticks - encoder_counter_past_val;
+	dt_ticks = current_ticks - encoder_counter_past_val;
 	encoder_counter_past_val = current_ticks;
 
 	if (dt_ticks > 0)
 	{
-		float time_delay = (float)dt_ticks / TIM2_FREQ_HZ;
-		float raw_rpm    = 60.0f / time_delay;
+		float time_delay = (float)dt_ticks / 10000000;
+		raw_rpm    = 60.0f / time_delay;
 
-		if (raw_rpm < MAX_RPM_LIMIT)
+		if (raw_rpm < 4000)
 		{
-			rpm_z = (0.3f * raw_rpm) + (0.7f * rpm_z);
+			rpm = (0.3f * raw_rpm) + (0.7f * rpm);
 	    }
 	}
 
-	// DO NOT call __HAL_TIM_SET_COUNTER(&htim8, 0) here!
-	// TIM8 automatically rolls over at 4095 -> 0 without CPU latency.
-
-	z_pulse_last_systime = HAL_GetTick();
+	z_pulse_last_systime = __HAL_TIM_GET_COUNTER(&htim2);
 }
 
 void encoder_motorCtrl_ab(TIM_HandleTypeDef *htim)
@@ -211,17 +212,39 @@ void adcInjected_motorCtrl(ADC_HandleTypeDef* hadc)
 	// ------------------------------------------------------------------
 	// 1. Current Sensing & Conversion (Every ADC Injected Interrupt)
 	// ------------------------------------------------------------------
-	uint32_t raw_u = HAL_ADCEx_InjectedGetValue(hadc, ADC_INJECTED_RANK_1);
-	uint32_t raw_v = HAL_ADCEx_InjectedGetValue(hadc, ADC_INJECTED_RANK_2);
+	curr_raw[0] = HAL_ADCEx_InjectedGetValue(hadc, ADC_INJECTED_RANK_1);
+	curr_raw[1] = HAL_ADCEx_InjectedGetValue(hadc, ADC_INJECTED_RANK_2);
 
-	float currU = map_float((float)raw_u, 1226.0f, 2854.0f, -5.0f, 5.0f);
-	float currV = map_float((float)raw_v, 1226.0f, 2854.0f, -5.0f, 5.0f);
+	currU = map_float((float)curr_raw[0], 1360.0f, 2989.0f, -5.0f, 5.0f);
+	currV = map_float((float)curr_raw[1], 1315.0f, 2872.0f, -5.0f, 5.0f);
 
 	// ------------------------------------------------------------------
 	// 2. Position Reading (TIM8 Hardware Encoder Counter)
 	// ------------------------------------------------------------------
-	uint16_t enc_count = (uint16_t)__HAL_TIM_GET_COUNTER(&htim8);
-	float theta_mech = ((float)enc_count / 4096.0f) * 2.0f * PI; // 0 to 2*PI rad
+	// 1. Calculate electrical angular velocity (rad/s) from mechanical rad/s
+	float omega_e = Om_adc_in * POLE_PAIRS;
+
+	// 2. Accumulate electrical angle continuously (Ts = CURRENT_LOOP_TS = 50 us at 20 kHz)
+	static float theta_ol = 0.0f;
+	theta_ol += omega_e * CURRENT_LOOP_TS;
+
+	// 3. Keep electrical angle bounded within [0, 2*PI]
+	while (theta_ol >= 2.0f * PI) {
+	    theta_ol -= 2.0f * PI;
+	}
+	while (theta_ol < 0.0f) {
+	    theta_ol += 2.0f * PI;
+	}
+
+	// 4. Derive mechanical angle and dummy 4096 encoder counts (if needed by telemetry/logging)
+	float theta_mech   = theta_ol / POLE_PAIRS;
+	uint16_t enc_count = (uint16_t)((theta_mech / (2.0f * PI)) * 4096.0f);
+
+	//uint32_t count_welp = (uint32_t)__HAL_TIM_GET_COUNTER(&htim2);
+	//uint16_t enc_count = Om_adc_in*(count_welp/1000);  //(uint16_t)__HAL_TIM_GET_COUNTER(&htim8);
+	//float theta_mech = ((float)enc_count / 4096.0f) * 2.0f * PI; // 0 to 2*PI rad
+
+	theta   = theta_mech;
 	theta_e = theta_mech * POLE_PAIRS;                            // Electrical angle
 
 	// Keep electrical angle bound to [0, 2*PI]
@@ -283,21 +306,24 @@ void adcInjected_motorCtrl(ADC_HandleTypeDef* hadc)
 	// ------------------------------------------------------------------
 	// Iq Reference is supplied directly by the Speed Loop Output
 	iqController.reference = OmController.controllerOut;
-	iqController.input     = park.iQ;
-	//iqController.input = (OmController.controllerOut)*0.50;
+	//iqController.input     = park.iQ;
+	iqController.input = (OmController.controllerOut)*0.70;
 	iqController.Ts        = CURRENT_LOOP_TS;
 	PI_Controller(&iqController);
 
 	// Id Reference (Field Weakening / Zero D-axis control)
 	idController.reference = ID_REF;
-	idController.input     = park.iD;
-	//idController.input = ID_REF*0.50;
+	//idController.input     = park.iD;
+	idController.input = ID_REF*0.70;
 	idController.Ts        = CURRENT_LOOP_TS;
 	PI_Controller(&idController);
 
 	// ------------------------------------------------------------------
 	// 6. Inverse Park & Space Vector Modulation
 	// ------------------------------------------------------------------
+//	invPark.vD    = 1.5f;        // Constant D-axis test voltage (locks/drags rotor field)
+//	invPark.vQ    = 0.0f;        // Q-axis voltage
+
 	invPark.vD    = idController.controllerOut;
 	invPark.vQ    = iqController.controllerOut;
 	invPark.theta = theta_e;
@@ -311,4 +337,10 @@ void adcInjected_motorCtrl(ADC_HandleTypeDef* hadc)
 	__HAL_TIM_SetCompare(&htim1, TIM_CHANNEL_1, svm.dutyA);
 	__HAL_TIM_SetCompare(&htim1, TIM_CHANNEL_2, svm.dutyB);
 	__HAL_TIM_SetCompare(&htim1, TIM_CHANNEL_3, svm.dutyC);
+
+	uint32_t count = (uint32_t)__HAL_TIM_GET_COUNTER(&htim2);
+	if ((count - z_pulse_last_systime) > 5000000) // No Z pulse for > 500 ms
+	{
+	    rpm = 0.0f; // Motor is stopped
+	}
 }

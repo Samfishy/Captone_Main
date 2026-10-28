@@ -118,7 +118,13 @@ void MainLoop()
 {
 	while(1)
 	{
-//		HAL_ADC_PollForConversion(&hadc2, 10);
+		HAL_ADC_PollForConversion(&hadc2, 1);
+		raw  = HAL_ADC_GetValue(&hadc2);
+		uint16_t rpm = map( raw , 0, 4095, 0, 3000);
+
+		Om_adc_in = (((rpm*2)*PI)/60);
+
+		//HAL_ADC_PollForConversion(&hadc2, 10);
 //
 //		raw  = HAL_ADC_GetValue(&hadc2);
 //		vals = map( raw , 0, 4095, 0, 8500);

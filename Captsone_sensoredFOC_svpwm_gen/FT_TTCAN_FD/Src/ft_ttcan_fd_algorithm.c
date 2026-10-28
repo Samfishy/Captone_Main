@@ -57,6 +57,8 @@ extern uint8_t  can_sync    ;
 extern uint8_t  fault_flag  ;
 extern uint8_t  curr_screen ;
 
+extern float   Om_ref_ramped;
+
 
 int32_t tim = 0;
 volatile int fault_mode = 0, mode_switch_flag = 0,fault_messages_flag = 0, fault_free = 0, fault_12  = 0,free_time_flag = 0;
@@ -425,14 +427,7 @@ void ft_ttcanfd_ms(TIM_HandleTypeDef *htim)
 				if(can_test_matrix[mess_norm].id == 4)
 				{
 					//tesing vals
-					if(curr_spd < set_spd)
-					{
-						curr_spd++;
-					}
-					else if(set_spd < curr_spd)
-					{
-						curr_spd--;
-					}
+					curr_spd = map(Om_ref_ramped, 0, 30, 0, 100);
 					//need to implement real_vals
 					uint8_t curr_spd_can = (uint8_t)curr_spd;
 					ft_ttcan_fd_tx(htim,mess_norm,&curr_spd_can);
