@@ -48,8 +48,8 @@ volatile uint32_t curr_spd       = 0 ;
 volatile uint16_t rpm            = 0 ;
 volatile uint16_t lat            = 12;
 volatile uint16_t pwm_u          = 0 ;
-volatile uint16_t pwm_v          = 33;
-volatile uint16_t pwm_w          = 66;
+volatile uint16_t pwm_v          = 0 ;
+volatile uint16_t pwm_w          = 0;
 volatile uint8_t  node1_active   = 1 ;
 volatile uint8_t  node2_active   = 0 ;
 volatile uint8_t  can_sync       = 1 ;
@@ -87,6 +87,8 @@ uint32_t encoder_counter_past_val = 0;
 uint16_t Om_adc_in = 0;
 uint32_t raw  = 0;
 
+extern float   Om_ref_ramped ;
+
 const float thetaBuffer[7] = {
     0.0f,                 // State 0: Invalid
     0.0f,                 // State 1: 0°
@@ -118,11 +120,14 @@ void MainLoop()
 {
 	while(1)
 	{
-		HAL_ADC_PollForConversion(&hadc2, 1);
-		raw  = HAL_ADC_GetValue(&hadc2);
-		uint16_t rpm = map( raw , 0, 4095, 0, 3000);
 
-		Om_adc_in = (((rpm*2)*PI)/60);
+		curr_spd = map(Om_ref_ramped, 0, 410, 0, 100);
+
+//		HAL_ADC_PollForConversion(&hadc2, 1);
+//		raw  = HAL_ADC_GetValue(&hadc2);
+//		uint16_t rpm = map( raw , 0, 4095, 0, 4000);
+//
+//		Om_adc_in = (((rpm*2)*PI)/60);
 
 		//HAL_ADC_PollForConversion(&hadc2, 10);
 //

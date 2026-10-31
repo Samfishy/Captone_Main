@@ -80,6 +80,8 @@ void Error_Handler(void);
 #define enc_z_Pin GPIO_PIN_4
 #define enc_z_GPIO_Port GPIOC
 #define enc_z_EXTI_IRQn EXTI4_IRQn
+#define FD_STDBy_Pin GPIO_PIN_12
+#define FD_STDBy_GPIO_Port GPIOB
 #define FDCAN_STDBY_Pin GPIO_PIN_9
 #define FDCAN_STDBY_GPIO_Port GPIOC
 #define T_SWDIO_Pin GPIO_PIN_13

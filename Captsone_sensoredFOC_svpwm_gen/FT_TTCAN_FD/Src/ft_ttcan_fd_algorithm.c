@@ -9,6 +9,8 @@
 #include "ft_ttcan_fd_algorithm.h"
 #include "ft_ttcanfd_message_processing.h"
 #include "ft_ttcan_fd_tables.h"
+#include "algorithm_motorCtrl.h"
+#include "foc.h"
 
 
 volatile uint32_t debug[3][1024] = {0};
@@ -58,7 +60,7 @@ extern uint8_t  fault_flag  ;
 extern uint8_t  curr_screen ;
 
 extern float   Om_ref_ramped;
-
+extern SVM_TYPEDEF svm;
 
 int32_t tim = 0;
 volatile int fault_mode = 0, mode_switch_flag = 0,fault_messages_flag = 0, fault_free = 0, fault_12  = 0,free_time_flag = 0;
@@ -427,14 +429,13 @@ void ft_ttcanfd_ms(TIM_HandleTypeDef *htim)
 				if(can_test_matrix[mess_norm].id == 4)
 				{
 					//tesing vals
-					curr_spd = map(Om_ref_ramped, 0, 30, 0, 100);
 					//need to implement real_vals
 					uint8_t curr_spd_can = (uint8_t)curr_spd;
 					ft_ttcan_fd_tx(htim,mess_norm,&curr_spd_can);
 				}
 				else if(can_test_matrix[mess_norm].id == 5)
 				{
-					rpm = curr_spd * 60;
+					rpm = map(curr_spd, 0, 100, 0, 4000);
 					//tesing vals
 					uint8_t rpm_can[2] = {0};
 					rpm_can[0] = ((rpm>>8) & 0xff);
@@ -444,21 +445,20 @@ void ft_ttcanfd_ms(TIM_HandleTypeDef *htim)
 				}
 				else if(can_test_matrix[mess_norm].id == 6)
 				{
-					//tesing vals
-					pwm_u = (pwm_u + 2) % 100;
-					pwm_v = (pwm_v + 3) % 100;
-					pwm_w = (pwm_w + 4) % 100;
+					pwm_u = ((svm.dutyA)/8500.0f)*100;
+					pwm_v = ((svm.dutyB)/8500.0f)*100;
+					pwm_w = ((svm.dutyC)/8500.0f)*100;
 
-					  uint8_t pwm_u_8 = (uint8_t)pwm_u;
-					  uint8_t pwm_v_8 = (uint8_t)pwm_v;
-					  uint8_t pwm_w_8 = (uint8_t)pwm_w;
+					uint8_t pwm_u_8 = (uint8_t)pwm_u;
+					uint8_t pwm_v_8 = (uint8_t)pwm_v;
+					uint8_t pwm_w_8 = (uint8_t)pwm_w;
 
-					  uint8_t pwm_uvw_can_short[3] = {0};
-					  pwm_uvw_can_short[0] = pwm_u_8;
-					  pwm_uvw_can_short[1] = pwm_v_8;
-					  pwm_uvw_can_short[2] = pwm_w_8;
-					  //need to implement real_vals
-					  ft_ttcan_fd_tx(htim,mess_norm,pwm_uvw_can_short);
+					uint8_t pwm_uvw_can_short[3] = {0};
+					pwm_uvw_can_short[0] = pwm_u_8;
+					pwm_uvw_can_short[1] = pwm_v_8;
+					pwm_uvw_can_short[2] = pwm_w_8;
+
+					ft_ttcan_fd_tx(htim,mess_norm,pwm_uvw_can_short);
 
 				}
 				else

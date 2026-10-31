@@ -7,6 +7,7 @@
 
 #include "main.h"
 #include "ft_ttcanfd_message_processing.h"
+#include "Main_Funcs.h"
 
 extern	uint8_t	 Tx_can_data1[64];
 extern	uint8_t	 Rx_can_data[64];
@@ -28,8 +29,12 @@ extern uint8_t  can_sync    ;
 extern uint8_t  fault_flag  ;
 extern uint8_t  curr_screen ;
 
+extern uint16_t Om_adc_in;
+
 
 void set_spd_rx(void)
 {
 	set_spd = (uint32_t)Rx_can_data[0];
+	uint16_t rpm = map(set_spd , 0, 100, 0, 4000);
+	Om_adc_in = (((rpm*2)*3.141592653589f)/60);
 }

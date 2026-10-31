@@ -79,6 +79,8 @@ uint16_t cnt =0;
 
 uint32_t dt_ticks ;
 
+uint8_t curr_im = 1;
+
 void diffrential(DIFF_TYPEDEF *diff)
 {
 	float val_diff = diff->current_val - diff->past_val;
@@ -106,11 +108,6 @@ void Hall_App_Init()
 	OmInput.current_val = 0;
 	OmInput.time_diff   = 0;
 	OmInput.output      = 0;
-
-    // 4. Start Hardware Timer in Interrupt Mode
-	HAL_ADC_PollForConversion(&hadc2, 1);
-	raw  = HAL_ADC_GetValue(&hadc2);
-	Om_adc_in = map( raw , 0, 4095, 0, 30);
 
 	OmController.kc = OM_KC;
 	OmController.ki = OM_KI;
@@ -203,6 +200,8 @@ void encoder_motorCtrl_ab(TIM_HandleTypeDef *htim)
 
 }
 
+float max_step =0;
+
 void adcInjected_motorCtrl(ADC_HandleTypeDef* hadc)
 {
 
@@ -222,40 +221,38 @@ void adcInjected_motorCtrl(ADC_HandleTypeDef* hadc)
 	// 2. Position Reading (TIM8 Hardware Encoder Counter)
 	// ------------------------------------------------------------------
 	// 1. Calculate electrical angular velocity (rad/s) from mechanical rad/s
-	float omega_e = Om_adc_in * POLE_PAIRS;
+	float omega_e = Om_ref_ramped * POLE_PAIRS;
 
 	// 2. Accumulate electrical angle continuously (Ts = CURRENT_LOOP_TS = 50 us at 20 kHz)
 	static float theta_ol = 0.0f;
 	theta_ol += omega_e * CURRENT_LOOP_TS;
 
-	// 3. Keep electrical angle bounded within [0, 2*PI]
-	while (theta_ol >= 2.0f * PI) {
-	    theta_ol -= 2.0f * PI;
-	}
-	while (theta_ol < 0.0f) {
-	    theta_ol += 2.0f * PI;
-	}
-
-	// 4. Derive mechanical angle and dummy 4096 encoder counts (if needed by telemetry/logging)
 	float theta_mech   = theta_ol / POLE_PAIRS;
-	uint16_t enc_count = (uint16_t)((theta_mech / (2.0f * PI)) * 4096.0f);
 
 	//uint32_t count_welp = (uint32_t)__HAL_TIM_GET_COUNTER(&htim2);
 	//uint16_t enc_count = Om_adc_in*(count_welp/1000);  //(uint16_t)__HAL_TIM_GET_COUNTER(&htim8);
 	//float theta_mech = ((float)enc_count / 4096.0f) * 2.0f * PI; // 0 to 2*PI rad
 
-	theta   = theta_mech;
-	theta_e = theta_mech * POLE_PAIRS;                            // Electrical angle
+
+	float theta_m = theta_mech;
+	float theta_e1 = theta_mech*POLE_PAIRS;
 
 	// Keep electrical angle bound to [0, 2*PI]
-	while (theta_e >= 2.0f * PI) theta_e -= 2.0f * PI;
-	while (theta_e < 0.0f)       theta_e += 2.0f * PI;
+	while (theta_m >= 8.0f * PI) theta_m -= 8.0f * PI;
+	while (theta_m < 0.0f)       theta_m += 8.0f * PI;
+	theta = theta_m;
 
+	while (theta_e1 >= 2.0f * PI) theta_e1 -= 2.0f * PI;
+	while (theta_e1 < 0.0f)       theta_e1 += 2.0f * PI;
+	theta_e = theta_e1;
 	// ------------------------------------------------------------------
 	// 3. Forward Transforms (Clarke -> Park)
 	// ------------------------------------------------------------------
-	clarke.ia = currU;
-	clarke.ib = currV;
+	float ia = OmController.controllerOut*(sinf(theta_e));
+	float ib = OmController.controllerOut*(sinf(theta_e-(2*PI)/3));
+
+	clarke.ia = ia;
+	clarke.ib = ib;
 	Clarke_Transform(&clarke);
 
 	park.iAlpha = clarke.iAlpha;
@@ -281,7 +278,7 @@ void adcInjected_motorCtrl(ADC_HandleTypeDef* hadc)
 		omega_feedback = (0.2f * OmInput.output) + (0.8f * omega_feedback);
 
 		// Acceleration Ramp Generator
-		float max_step = MAX_ACCEL_RAD_S2 * SPEED_LOOP_TS;
+		max_step = MAX_ACCEL_RAD_S2 * SPEED_LOOP_TS;
 		if (Om_adc_in > Om_ref_ramped)
 		{
 			Om_ref_ramped += max_step;
@@ -289,13 +286,13 @@ void adcInjected_motorCtrl(ADC_HandleTypeDef* hadc)
 			if (Om_ref_ramped > Om_adc_in) Om_ref_ramped = Om_adc_in;
 		}
 		else if (Om_adc_in < Om_ref_ramped)
-		{
+		{		OmController.input     = omega_feedback;
 			Om_ref_ramped -= max_step;
 			if (Om_ref_ramped < Om_adc_in) Om_ref_ramped = Om_adc_in;
 		}
 
 		// Speed Controller Execution
-		OmController.reference = Om_ref_ramped;
+		OmController.reference = Om_adc_in;
 		OmController.input     = omega_feedback;
 		OmController.Ts        = SPEED_LOOP_TS;
 		PI_Controller(&OmController);
@@ -306,15 +303,17 @@ void adcInjected_motorCtrl(ADC_HandleTypeDef* hadc)
 	// ------------------------------------------------------------------
 	// Iq Reference is supplied directly by the Speed Loop Output
 	iqController.reference = OmController.controllerOut;
-	//iqController.input     = park.iQ;
-	iqController.input = (OmController.controllerOut)*0.70;
+	iqController.input     = park.iQ;
+	//iqController.input = (OmController.controllerOut);
+	//iqController.integralTerm = 0;
 	iqController.Ts        = CURRENT_LOOP_TS;
 	PI_Controller(&iqController);
 
 	// Id Reference (Field Weakening / Zero D-axis control)
 	idController.reference = ID_REF;
-	//idController.input     = park.iD;
-	idController.input = ID_REF*0.70;
+	idController.input     = park.iD;
+	//idController.integralTerm = 0;
+	//idController.input = ID_REF*0.70;
 	idController.Ts        = CURRENT_LOOP_TS;
 	PI_Controller(&idController);
 
